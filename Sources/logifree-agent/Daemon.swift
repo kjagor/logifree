@@ -246,6 +246,9 @@ final class Daemon {
                 writeStatus()
             } else if attempt < 3 {
                 scheduleConfigure(entry, after: 1, attempt: attempt + 1)
+            } else if Transport.secureInputPID != nil {
+                // Blocked by Secure Input, which sends no notification when it ends: keep polling.
+                scheduleConfigure(entry, after: 10, attempt: attempt)
             }
         }
     }

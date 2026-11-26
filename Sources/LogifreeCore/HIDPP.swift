@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import IOKit.hid
 
@@ -87,8 +88,22 @@ public final class Device {
     /// Whether something answers at this index. Absent slots error immediately;
     /// a dozing device can take about a second to wake up and reply.
     public func ping() -> Bool {
-        let reply = try? transport.request(HIDPP.long(index, 0, 1, [0, 0, 0x5A]), timeout: 2)
-        return reply?[6] == 0x5A
+        let request = HIDPP.long(index, 0, 1, [0, 0, 0x5A])
+        do {
+            let reply = try transport.request(request, timeout: 2)
+            if reply[6] != 0x5A { Log.info("\(transport.productName): unexpected ping reply \(Log.hex(reply))") }
+            return reply[6] == 0x5A
+        } catch HIDPPError.hidpp10 {
+            return false // empty receiver slot
+        } catch {
+            var hint = ""
+            // macOS refuses HID access to keyboard-class devices while an app holds Secure Input (a focused password field).
+            if case HIDPPError.sendFailed(kIOReturnNotPermitted) = error, let pid = Transport.secureInputPID {
+                hint = "; Secure Input is on (macOS reports pid \(pid)), which blocks HID access until that app releases it"
+            }
+            Log.info("\(transport.productName) index \(index): ping failed: \(error) (report 0x11, \(request.count) bytes, \(transport.reportSizes))\(hint)")
+            return false
+        }
     }
 
     public func resetFeatures() { features = [:] }
