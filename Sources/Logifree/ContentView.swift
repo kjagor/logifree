@@ -34,6 +34,9 @@ struct ContentView: View {
                 Text(agentHeadline)
                     .layoutPriority(1)
                 if model.agentRunning {
+                    Button("Restart") { model.restartAgent() }
+                        .controlSize(.small)
+                        .help("Restart the agent; use when mouse buttons or gestures stop working.")
                     Button("Quit") { AppModel.quitCompletely() }
                         .controlSize(.small)
                         .help("Stop Logifree, put your devices back to normal, and close this window. It starts again at login.")

@@ -83,12 +83,12 @@ final class AppModel {
     }
 
     /// Launch the agent now (it's stopped after a quit until the next login).
-    func startAgent() {
+    func startAgent(kill: Bool = false) {
         let launchctl = Process()
         launchctl.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-        launchctl.arguments = ["kickstart", "gui/\(getuid())/dev.raimond.logifree.agent"]
+        launchctl.arguments = ["kickstart"] + (kill ? ["-k"] : []) + ["gui/\(getuid())/dev.raimond.logifree.agent"]
         do { try launchctl.run() } catch {
-            self.error = AppError(title: "Couldn't start Logifree", detail: error.localizedDescription)
+            self.error = AppError(title: "Couldn't \(kill ? "restart" : "start") Logifree", detail: error.localizedDescription)
             return
         }
         // If it isn't up shortly, launchd still has an older registration (e.g. the
@@ -102,6 +102,9 @@ final class AppModel {
             setAgentEnabled(true)
         }
     }
+
+    /// Kill and relaunch the agent (fixes mouse controls that stopped responding).
+    func restartAgent() { startAgent(kill: true) }
 
     /// The agent's own little app inside ours; it's what needs Accessibility.
     var agentAppURL: URL {
