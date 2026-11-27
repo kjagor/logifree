@@ -141,6 +141,9 @@ public struct Settings: Codable, Equatable {
             return try JSONDecoder().decode(Settings.self, from: data)
         } catch {
             Log.info("settings.json unreadable, using defaults: \(error)")
+            let bad = url.appendingPathExtension("bad")
+            try? FileManager.default.removeItem(at: bad)
+            try? FileManager.default.copyItem(at: url, to: bad)
             return Settings()
         }
     }
