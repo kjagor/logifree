@@ -8,6 +8,8 @@ import IOKit.hid
 /// Input reports arrive on the HID thread. A reply to the in-flight request wakes
 /// the waiting caller; everything else is handed to `onNotification` on main.
 public final class Transport {
+    /// Why the last `discoverDevices` could not talk to the receiver, if it couldn't.
+    public internal(set) var discoveryError: HIDPPError?
     public enum Kind { case receiver, bluetooth }
 
     public let device: IOHIDDevice

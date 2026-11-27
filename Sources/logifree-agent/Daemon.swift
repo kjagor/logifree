@@ -37,6 +37,7 @@ final class Daemon {
     private let scrollTap = ScrollTap()
     private var remapsApplied = false
     private var tracked: [Tracked] = []
+    private var attached: [Transport] = []
     private var settings = Settings.load()
     private var failure: AgentStatus.Failure?
 
@@ -61,6 +62,7 @@ final class Daemon {
         monitor.onAttach = { [unowned self] in attach($0) }
         monitor.onDetach = { [unowned self] transport in
             tracked.removeAll { $0.device.transport === transport }
+            attached.removeAll { $0 === transport }
             Log.info("\(transport.productName) disconnected")
             writeStatus()
         }
@@ -145,11 +147,24 @@ final class Daemon {
     private func attach(_ transport: Transport) {
         Log.info("found \(transport.productName) (\(transport.kind))")
         applyKeyRemaps() // a keyboard may have just (re)connected
+        attached.append(transport)
         transport.onNotification = { [unowned self, unowned transport] in notification(transport, $0) }
-        for device in transport.discoverDevices() {
+        discover(transport)
+    }
+
+    /// A receiver we couldn't talk to (e.g. Secure Input) would otherwise stay untracked forever.
+    private func discover(_ transport: Transport, attempt: Int = 1) {
+        for device in transport.discoverDevices() where !tracked.contains(where: { $0.device.transport === transport && $0.device.index == device.index }) {
             let entry = Tracked(device)
             tracked.append(entry)
             scheduleConfigure(entry, after: 0)
+        }
+        guard transport.kind == .receiver, let error = transport.discoveryError,
+              let delay = retryDelay(attempt: attempt, lastError: error) else { return }
+        Log.info("\(transport.productName): couldn't reach receiver (\(error)), retrying in \(Int(delay)) s")
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak transport] in
+            guard let self, let transport, attached.contains(where: { $0 === transport }) else { return }
+            discover(transport, attempt: attempt + 1)
         }
     }
 
@@ -244,11 +259,9 @@ final class Daemon {
             guard let self, let entry, entry.configureGeneration == generation else { return }
             if configure(entry) {
                 writeStatus()
-            } else if attempt < 3 {
-                scheduleConfigure(entry, after: 1, attempt: attempt + 1)
-            } else if Transport.secureInputPID != nil {
-                // Blocked by Secure Input, which sends no notification when it ends: keep polling.
-                scheduleConfigure(entry, after: 10, attempt: attempt)
+            } else if let delay = retryDelay(attempt: attempt, lastError: entry.device.lastPingError) {
+                // Blocked (e.g. Secure Input, which sends no notification when it ends): keep polling until detach.
+                scheduleConfigure(entry, after: delay, attempt: attempt + 1)
             }
         }
     }

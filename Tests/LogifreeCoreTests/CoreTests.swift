@@ -3,6 +3,16 @@ import XCTest
 @testable import LogifreeCore
 
 final class HIDPPTests: XCTestCase {
+    func testRetryDelayQuickTriesThenPollsOnlyWhileBlocked() {
+        XCTAssertEqual(retryDelay(attempt: 1, lastError: .sendFailed(kIOReturnNotPermitted)), 1)
+        XCTAssertEqual(retryDelay(attempt: 3, lastError: .sendFailed(kIOReturnNotPermitted)), 10)
+        XCTAssertEqual(retryDelay(attempt: 9, lastError: .timeout), 10)
+        XCTAssertEqual(retryDelay(attempt: 1, lastError: nil), 1)
+        XCTAssertNil(retryDelay(attempt: 3, lastError: nil))
+        XCTAssertNil(retryDelay(attempt: 1, lastError: .unsupported(0x1B04)))
+        XCTAssertNil(retryDelay(attempt: 5, lastError: .hidpp20(1)))
+    }
+
     func testLongReportFraming() {
         HIDPP.softwareID = 0x0A
         let report = HIDPP.long(2, 0x0A, 1, [0x00, 0xC3])

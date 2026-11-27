@@ -63,6 +63,8 @@ public final class Device {
     public private(set) var name = "Unknown device"
     public private(set) var kind: UInt8 = 0xFF // 0x0005 device type: 0 keyboard, 3 mouse, …
     private var features: [UInt16: UInt8] = [:] // 0 = unsupported
+    /// Why the last `ping` failed, when it was a transport problem rather than an asleep device.
+    public private(set) var lastPingError: HIDPPError?
 
     public init(transport: Transport, index: UInt8) {
         self.transport = transport
@@ -88,6 +90,7 @@ public final class Device {
     /// Whether something answers at this index. Absent slots error immediately;
     /// a dozing device can take about a second to wake up and reply.
     public func ping() -> Bool {
+        lastPingError = nil
         let request = HIDPP.long(index, 0, 1, [0, 0, 0x5A])
         do {
             let reply = try transport.request(request, timeout: 2)
@@ -96,6 +99,7 @@ public final class Device {
         } catch HIDPPError.hidpp10 {
             return false // empty receiver slot
         } catch {
+            lastPingError = error as? HIDPPError
             var hint = ""
             // macOS refuses HID access to keyboard-class devices while an app holds Secure Input (a focused password field).
             if case HIDPPError.sendFailed(kIOReturnNotPermitted) = error, let pid = Transport.secureInputPID {
@@ -158,8 +162,23 @@ extension Transport {
             return [Device(transport: self, index: 0xFF)]
         case .receiver:
             // Ask the receiver to report device (dis)connections, so we notice wake-ups.
-            _ = try? request([0x10, 0xFF, 0x80, 0x00, 0x00, 0x09, 0x00], timeout: 0.5)
-            return (1...6).map { Device(transport: self, index: $0) }.filter { $0.ping() }
+            discoveryError = nil
+            do { _ = try request([0x10, 0xFF, 0x80, 0x00, 0x00, 0x09, 0x00], timeout: 0.5) } catch { discoveryError = error as? HIDPPError }
+            let slots = (1...6).map { Device(transport: self, index: $0) }
+            let awake = slots.filter { $0.ping() }
+            discoveryError = discoveryError ?? slots.lazy.compactMap(\.lastPingError).first
+            return awake
         }
+    }
+}
+
+/// How long to wait before the next attempt to reach a device, or nil to give up.
+/// A few quick tries cover a device that is mid-reconnect; after that only a blocked
+/// or silent transport (e.g. macOS Secure Input) is worth polling, as nothing tells us when it ends.
+public func retryDelay(attempt: Int, lastError: HIDPPError?) -> TimeInterval? {
+    switch lastError {
+    case nil: attempt < 3 ? 1 : nil
+    case .sendFailed, .timeout: attempt < 3 ? 1 : 10
+    default: nil
     }
 }
