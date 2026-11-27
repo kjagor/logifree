@@ -14,7 +14,6 @@ final class HIDPPTests: XCTestCase {
     }
 
     func testLongReportFraming() {
-        HIDPP.softwareID = 0x0A
         let report = HIDPP.long(2, 0x0A, 1, [0x00, 0xC3])
         XCTAssertEqual(report.count, 20)
         XCTAssertEqual(Array(report.prefix(6)), [0x11, 0x02, 0x0A, 0x1A, 0x00, 0xC3])

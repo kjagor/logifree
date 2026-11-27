@@ -8,7 +8,7 @@ import IOKit.hid
 public enum HIDPP {
     /// Tags our requests so replies to other software aren't mistaken for ours.
     /// Events from the device carry 0.
-    public static var softwareID: UInt8 = 0x0A
+    public static let softwareID: UInt8 = 0x0A
 
     public enum Feature {
         public static let root: UInt16 = 0x0000
@@ -65,6 +65,7 @@ public final class Device {
     private var features: [UInt16: UInt8] = [:] // 0 = unsupported
     /// Why the last `ping` failed, when it was a transport problem rather than an asleep device.
     public var lastPingError: HIDPPError?
+    private var lastLoggedPingFailure: String?
 
     public init(transport: Transport, index: UInt8) {
         self.transport = transport
@@ -94,6 +95,7 @@ public final class Device {
         let request = HIDPP.long(index, 0, 1, [0, 0, 0x5A])
         do {
             let reply = try transport.request(request, timeout: 2)
+            lastLoggedPingFailure = nil
             if reply[6] != 0x5A { Log.info("\(transport.productName): unexpected ping reply \(Log.hex(reply))") }
             return reply[6] == 0x5A
         } catch HIDPPError.hidpp10 {
@@ -105,7 +107,9 @@ public final class Device {
             if case HIDPPError.sendFailed(kIOReturnNotPermitted) = error, let pid = Transport.secureInputPID {
                 hint = "; Secure Input is on (macOS reports pid \(pid)), which blocks HID access until that app releases it"
             }
-            Log.info("\(transport.productName) index \(index): ping failed: \(error) (report 0x11, \(request.count) bytes, \(transport.reportSizes))\(hint)")
+            let message = "\(transport.productName) index \(index): ping failed: \(error) (report 0x11, \(request.count) bytes, \(transport.reportSizes))\(hint)"
+            if message != lastLoggedPingFailure { Log.info(message) } // retries repeat the same failure
+            lastLoggedPingFailure = message
             return false
         }
     }
