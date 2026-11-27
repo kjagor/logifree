@@ -272,9 +272,28 @@ final class Daemon {
         device.resetFeatures()
         entry.gestureHeld = nil
         entry.tiltDown = []
-        guard device.ping() else { return false }
+        guard device.ping() else {
+            entry.configured = false
+            if case .sendFailed(kIOReturnNotPermitted)? = device.lastPingError, let pid = Transport.secureInputPID {
+                entry.problem = "Can't reach the device: Secure Input is on (pid \(pid))"
+            } else {
+                entry.problem = "Can't reach the device" + (device.lastPingError.map { ": \($0)" } ?? " (asleep or reconnecting)")
+            }
+            writeStatus()
+            return false
+        }
         device.loadIdentity()
-        _ = device.has(HIDPP.Feature.wirelessStatus) // cache its index to spot reconnects
+        // A timeout or send failure is not "unsupported": fail so the caller retries.
+        func supports(_ feature: UInt16) -> Bool {
+            do { return try device.featureIndex(feature) != nil } catch {
+                device.lastPingError = error as? HIDPPError ?? .timeout
+                return false
+            }
+        }
+        _ = supports(HIDPP.Feature.wirelessStatus) // cache its index to spot reconnects
+        let hasWheel = supports(HIDPP.Feature.hiresWheel)
+        let hasThumbwheel = supports(HIDPP.Feature.thumbwheel)
+        guard device.lastPingError == nil else { return false }
 
         var applied: [String] = []
         var problems: [String] = []
@@ -283,7 +302,7 @@ final class Daemon {
             } catch { problems.append("\(label) failed: \(error)") }
         }
 
-        if device.has(HIDPP.Feature.hiresWheel) {
+        if hasWheel {
             attempt(settings.invertWheel ? "wheel inverted" : "wheel normal") {
                 let mode = try device.call(HIDPP.Feature.hiresWheel, 1) // getWheelMode
                 // Bit 0: report via HID++ (no, keep native). Bit 1: hi-res (no, native
@@ -292,7 +311,7 @@ final class Daemon {
                 try device.call(HIDPP.Feature.hiresWheel, 2, [flags, mode[1], mode[2]])
             }
         }
-        if device.has(HIDPP.Feature.thumbwheel) {
+        if hasThumbwheel {
             let divert = settings.thumbwheelAction != .horizontalScroll
             attempt("thumb wheel: \(settings.thumbwheelAction.rawValue)\(settings.invertThumbwheel ? ", inverted" : "")") {
                 // setReporting [diverted, inverted]. Diverted, the inversion is done in software.

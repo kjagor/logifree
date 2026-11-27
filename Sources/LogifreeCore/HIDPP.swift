@@ -64,7 +64,7 @@ public final class Device {
     public private(set) var kind: UInt8 = 0xFF // 0x0005 device type: 0 keyboard, 3 mouse, …
     private var features: [UInt16: UInt8] = [:] // 0 = unsupported
     /// Why the last `ping` failed, when it was a transport problem rather than an asleep device.
-    public private(set) var lastPingError: HIDPPError?
+    public var lastPingError: HIDPPError?
 
     public init(transport: Transport, index: UInt8) {
         self.transport = transport
