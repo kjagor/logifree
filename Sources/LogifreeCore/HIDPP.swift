@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import IOKit.hid
 
@@ -7,7 +8,7 @@ import IOKit.hid
 public enum HIDPP {
     /// Tags our requests so replies to other software aren't mistaken for ours.
     /// Events from the device carry 0.
-    public static var softwareID: UInt8 = 0x0A
+    public static let softwareID: UInt8 = 0x0A
 
     public enum Feature {
         public static let root: UInt16 = 0x0000
@@ -62,6 +63,9 @@ public final class Device {
     public private(set) var name = "Unknown device"
     public private(set) var kind: UInt8 = 0xFF // 0x0005 device type: 0 keyboard, 3 mouse, …
     private var features: [UInt16: UInt8] = [:] // 0 = unsupported
+    /// Why the last `ping` failed, when it was a transport problem rather than an asleep device.
+    public var lastPingError: HIDPPError?
+    private var lastLoggedPingFailure: String?
 
     public init(transport: Transport, index: UInt8) {
         self.transport = transport
@@ -87,8 +91,27 @@ public final class Device {
     /// Whether something answers at this index. Absent slots error immediately;
     /// a dozing device can take about a second to wake up and reply.
     public func ping() -> Bool {
-        let reply = try? transport.request(HIDPP.long(index, 0, 1, [0, 0, 0x5A]), timeout: 2)
-        return reply?[6] == 0x5A
+        lastPingError = nil
+        let request = HIDPP.long(index, 0, 1, [0, 0, 0x5A])
+        do {
+            let reply = try transport.request(request, timeout: 2)
+            lastLoggedPingFailure = nil
+            if reply[6] != 0x5A { Log.info("\(transport.productName): unexpected ping reply \(Log.hex(reply))") }
+            return reply[6] == 0x5A
+        } catch HIDPPError.hidpp10 {
+            return false // empty receiver slot
+        } catch {
+            lastPingError = error as? HIDPPError
+            var hint = ""
+            // macOS refuses HID access to keyboard-class devices while an app holds Secure Input (a focused password field).
+            if case HIDPPError.sendFailed(kIOReturnNotPermitted) = error, let pid = Transport.secureInputPID {
+                hint = "; Secure Input is on (macOS reports pid \(pid)), which blocks HID access until that app releases it"
+            }
+            let message = "\(transport.productName) index \(index): ping failed: \(error) (report 0x11, \(request.count) bytes, \(transport.reportSizes))\(hint)"
+            if message != lastLoggedPingFailure { Log.info(message) } // retries repeat the same failure
+            lastLoggedPingFailure = message
+            return false
+        }
     }
 
     public func resetFeatures() { features = [:] }
@@ -143,8 +166,23 @@ extension Transport {
             return [Device(transport: self, index: 0xFF)]
         case .receiver:
             // Ask the receiver to report device (dis)connections, so we notice wake-ups.
-            _ = try? request([0x10, 0xFF, 0x80, 0x00, 0x00, 0x09, 0x00], timeout: 0.5)
-            return (1...6).map { Device(transport: self, index: $0) }.filter { $0.ping() }
+            discoveryError = nil
+            do { _ = try request([0x10, 0xFF, 0x80, 0x00, 0x00, 0x09, 0x00], timeout: 0.5) } catch { discoveryError = error as? HIDPPError }
+            let slots = (1...6).map { Device(transport: self, index: $0) }
+            let awake = slots.filter { $0.ping() }
+            discoveryError = discoveryError ?? slots.lazy.compactMap(\.lastPingError).first
+            return awake
         }
+    }
+}
+
+/// How long to wait before the next attempt to reach a device, or nil to give up.
+/// A few quick tries cover a device that is mid-reconnect; after that only a blocked
+/// or silent transport (e.g. macOS Secure Input) is worth polling, as nothing tells us when it ends.
+public func retryDelay(attempt: Int, lastError: HIDPPError?) -> TimeInterval? {
+    switch lastError {
+    case nil: attempt < 3 ? 1 : nil
+    case .sendFailed, .timeout: attempt < 3 ? 1 : 10
+    default: nil
     }
 }

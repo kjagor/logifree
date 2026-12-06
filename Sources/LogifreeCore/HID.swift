@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import IOKit.hid
 
@@ -7,6 +8,8 @@ import IOKit.hid
 /// Input reports arrive on the HID thread. A reply to the in-flight request wakes
 /// the waiting caller; everything else is handed to `onNotification` on main.
 public final class Transport {
+    /// Why the last `discoverDevices` could not talk to the receiver, if it couldn't.
+    public internal(set) var discoveryError: HIDPPError?
     public enum Kind { case receiver, bluetooth }
 
     public let device: IOHIDDevice
@@ -45,6 +48,17 @@ public final class Transport {
     }
 
     deinit { buffer.deallocate() }
+
+    /// The process macOS reports as holding Secure Input, if any. While it is on, the kernel rejects our reports with kIOReturnNotPermitted.
+    public static var secureInputPID: Int? {
+        (CGSessionCopyCurrentDictionary() as? [String: Any])?["kCGSSessionSecureInputPID"] as? Int
+    }
+
+    /// What the endpoint's report descriptor allows, for diagnosing rejected or unanswered reports.
+    public var reportSizes: String {
+        func size(_ key: String) -> String { (IOHIDDeviceGetProperty(device, key as CFString) as? Int).map(String.init) ?? "?" }
+        return "max output \(size(kIOHIDMaxOutputReportSizeKey)), max input \(size(kIOHIDMaxInputReportSizeKey))"
+    }
 
     private func received(_ report: [UInt8]) {
         Log.debug("<- \(Log.hex(report))")

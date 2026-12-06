@@ -49,6 +49,7 @@ The script signs with your first Apple Development certificate, if available. Se
 swift test
 LOGIFREE_DEBUG=1 .build/release/logifree-agent   # foreground agent; prints HID++ reports
 log stream --predicate 'subsystem == "dev.raimond.logifree"'   # installed agent's log
+.build/release/logifree-agent --controls   # list a mouse's reprogrammable controls (query only)
 ```
 
 `scripts/uninstall.sh` removes everything.

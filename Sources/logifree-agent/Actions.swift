@@ -20,7 +20,12 @@ extension Action {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
             process.arguments = ["-c", command]
-            try? process.run()
+            process.terminationHandler = { finished in
+                if finished.terminationStatus != 0 {
+                    Log.info("shell action exited \(finished.terminationStatus): \(command)")
+                }
+            }
+            do { try process.run() } catch { Log.info("shell action failed to start: \(command): \(error)") }
         }
     }
 }

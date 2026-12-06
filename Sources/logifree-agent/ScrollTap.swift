@@ -11,6 +11,7 @@ import LogifreeCore
 /// it must never sit behind the agent's (blocking) device I/O on main.
 final class ScrollTap {
     private var tap: CFMachPort?
+    private var loggedMissingPermission = false
 
     var minimumLines = 1 {
         didSet { update() }
@@ -33,7 +34,9 @@ final class ScrollTap {
             },
             userInfo: Unmanaged.passUnretained(self).toOpaque()
         ) else {
-            return Log.info("couldn't watch the scroll wheel: Accessibility permission missing")
+            if !loggedMissingPermission { Log.info("couldn't watch the scroll wheel: Accessibility permission missing") }
+            loggedMissingPermission = true
+            return
         }
         let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
         let thread = Thread {
@@ -44,6 +47,7 @@ final class ScrollTap {
         thread.qualityOfService = .userInteractive
         thread.start()
         self.tap = tap
+        loggedMissingPermission = false
     }
 
     private func handle(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
